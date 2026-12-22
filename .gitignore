@@ -1,0 +1,7 @@
+target/
+received-emails/
+*.eml
+*.log
+.idea/
+*.iml
+
