@@ -182,6 +182,43 @@ class FakeMailServerTest {
         }
     }
 
+    @Test
+    void acknowledgesConcurrentDeliveriesWhenInboxIsFull() throws Exception {
+        var config = new FakeMailServer.Config("127.0.0.1", 0, 0, "", "", false, null, 3);
+        try (var server = new FakeMailServer(config)) {
+            server.start();
+            var pool = java.util.concurrent.Executors.newFixedThreadPool(5);
+            var barrier = new java.util.concurrent.CyclicBarrier(5);
+            try {
+                var tasks = new java.util.ArrayList<java.util.concurrent.Future<Void>>();
+                for (int i = 0; i < 5; i++) {
+                    tasks.add(pool.submit(() -> {
+                        try (var socket = new Socket("127.0.0.1", server.getBoundSmtpPort())) {
+                            socket.setSoTimeout(5000);
+                            var in = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
+                            var out = new PrintWriter(socket.getOutputStream(), true, StandardCharsets.UTF_8);
+                            assertTrue(in.readLine().startsWith("220 "));
+                            for (int n = 0; n < 20; n++) {
+                                barrier.await(5, java.util.concurrent.TimeUnit.SECONDS);
+                                out.print("MAIL FROM:<test@example.test>\r\nRCPT TO:<user@example.test>\r\nDATA\r\n"
+                                        + "Subject: Concurrent\r\n\r\nBody\r\n.\r\n");
+                                out.flush();
+                                for (String code : List.of("250 ", "250 ", "354 ", "250 ")) {
+                                    assertTrue(in.readLine().startsWith(code));
+                                }
+                            }
+                        }
+                        return null;
+                    }));
+                }
+                for (var task : tasks) task.get(20, java.util.concurrent.TimeUnit.SECONDS);
+                assertEquals(3, server.getMessages().size());
+            } finally {
+                pool.shutdownNow();
+            }
+        }
+    }
+
     private static void readEhlo(BufferedReader r) throws Exception {
         String line;
         while ((line = r.readLine()) != null) {

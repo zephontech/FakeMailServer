@@ -668,9 +668,12 @@ public class FakeMailServer implements Closeable {
                 rawBytes,
                 savedFile);
 
-        messages.add(0, email);
-        while (messages.size() > config.maxMessages()) {
-            messages.remove(messages.size() - 1);
+        // Keep concurrent SMTP sessions and the inbox clear action from racing on the last index.
+        synchronized (messages) {
+            messages.add(0, email);
+            while (messages.size() > Math.max(0, config.maxMessages())) {
+                messages.remove(messages.size() - 1);
+            }
         }
         System.out.printf("[SMTP ACCEPTED #%d] from=%s to=%s auth=%s subject=\"%s\" (%d bytes)%n",
                 id, mailFrom, rcptTo, authUser == null ? "none" : authUser, email.subject(), rawBytes.length);
@@ -903,7 +906,9 @@ public class FakeMailServer implements Closeable {
             String method = exchange.getRequestMethod();
             String path = exchange.getRequestURI().getPath();
             if ("DELETE".equalsIgnoreCase(method) && "/api/messages".equals(path)) {
-                messages.clear();
+                synchronized (messages) {
+                    messages.clear();
+                }
                 sendText(exchange, 200, "application/json; charset=UTF-8", "{\"cleared\":true}");
                 return;
             }
